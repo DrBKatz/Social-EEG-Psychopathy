@@ -1,0 +1,242 @@
+---
+title: "EEG Psychopathy Analysis"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+#Setup
+```{r, message=FALSE, warning=FALSE, include=FALSE}
+rm(list = ls())                               #Clean the Global Environment
+cat ("\014")                                  #Clean the R console
+if (is.null(dev.list()) == FALSE) dev.off()   #Clean Plots
+
+#General data manipulation packages
+if (!require(psych)) install.packages("psych"); require(psych)
+if (!require(tidyverse)) install.packages("tidyverse"); require(tidyverse)
+if (!require(rstatix)) install.packages("rstatix"); require(rstatix)
+if (!require(ggpubr)) install.packages("ggpubr"); require(ggpubr)
+if (!require(apaTables)) install.packages("apaTables"); require(apaTables)
+if (!require(Hmisc)) install.packages("Hmisc"); require(Hmisc)
+if (!require(QuantPsyc)) install.packages("QuantPsyc"); require(QuantPsyc)
+
+#Read data
+load("Study Data.rda") 
+
+```
+
+#Demographics
+```{r}
+mean(as.numeric(df$Age), na.rm = T)
+sd(as.numeric(df$Age), na.rm = T)
+
+table(df$Sex)
+
+table(df$Race)
+#1 - white, 2 - black/african american, 3 - asian, 4 - hispanic, 5 - MENA, 6 - hawaiian/pacific islander, 7 - nativa american, 8 - other
+
+#SRPS.Interpersonal
+round(psych::alpha(df[,c("SRPS_1", "SRPS_2", "SRPS_3", "SRPS_4", "SRPS_5", "SRPS_6", "SRPS_7")])$total$raw_alpha, digits = 2)
+#SRPS.Lifestyle 
+round(psych::alpha(df[,c("SRPS_8", "SRPS_9", "SRPS_10", "SRPS_11", "SRPS_12", "SRPS_13","SRPS_14")])$total$raw_alpha, digits = 2)
+
+```
+
+#T tests for RewP tasks
+```{r}
+#Doors Win-Neutral
+t.test(x = as.numeric(df$DW_Win_FCz), y = as.numeric(df$DW_Neut_FCz), paired = TRUE)
+mean(as.numeric(df$DW_Win_FCz), na.rm = TRUE)
+sd(as.numeric(df$DW_Win_FCz), na.rm = TRUE)
+
+mean(as.numeric(df$DW_Neut_FCz), na.rm = TRUE)
+sd(as.numeric(df$DW_Neut_FCz), na.rm = TRUE)
+
+
+##Doors Lose-Neutral
+t.test(x = as.numeric(df$DL_Los_FCz), y = as.numeric(df$DL_Neut_FCz), paired = TRUE)
+mean(as.numeric(df$DL_Los_FCz), na.rm = TRUE)
+sd(as.numeric(df$DL_Los_FCz), na.rm = TRUE)
+
+mean(as.numeric(df$DL_Neut_FCz), na.rm = TRUE)
+sd(as.numeric(df$DL_Neut_FCz), na.rm = TRUE)
+
+
+##Social Like
+t.test(x = as.numeric(df$SW_Lik_FCz), y = as.numeric(df$SW_Neut_FCz), paired = TRUE)
+mean(as.numeric(df$SW_Lik_FCz), na.rm = TRUE)
+sd(as.numeric(df$SW_Lik_FCz), na.rm = TRUE)
+
+mean(as.numeric(df$SW_Neut_FCz), na.rm = TRUE)
+sd(as.numeric(df$SW_Neut_FCz), na.rm = TRUE)
+
+
+##Social dislike
+t.test(x = as.numeric(df$SL_Disl_FCz), y = as.numeric(df$SL_Neut_FCz), paired = TRUE)
+mean(as.numeric(df$SL_Disl_FCz), na.rm = TRUE)
+sd(as.numeric(df$SL_Disl_FCz), na.rm = TRUE)
+mean(as.numeric(df$SL_Neut_FCz), na.rm = TRUE)
+sd(as.numeric(df$SL_Neut_FCz), na.rm = TRUE)
+```
+
+#Calculate variables for analysis
+```{r}
+#Used an analysis plan for a 2-way ANCOVA as seen here: https://www.datanovia.com/en/lessons/ancova-in-r/
+
+#Generate psychopathy variables
+df$SRPS.Interpersonal_avg <- df$SRPS.Interpersonal_avg*7
+df$SRPS.Lifestyle_avg <- df$SRPS.Lifestyle_avg*7
+
+#Mean-center psychopathy
+df$zPsyInt <- (df$SRPS.Interpersonal_avg - mean(df$SRPS.Interpersonal_avg, na.rm = TRUE))/sd(df$SRPS.Interpersonal_avg, na.rm = TRUE)
+df$zPsyLif <- (df$SRPS.Lifestyle_avg - mean(df$SRPS.Lifestyle_avg, na.rm = TRUE))/sd(df$SRPS.Lifestyle_avg, na.rm = TRUE)
+
+#New variables
+df$RewAll <- (df$DRewP_WN_FCz+df$SRewP_LN_FCz)/2
+df$LosAll <- (df$DRewP_LN_FCz+df$SRewP_DN_FCz)/2
+df$MonAll <- (df$DRewP_WN_FCz+df$DRewP_LN_FCz)/2
+df$SocAll <- (df$SRewP_LN_FCz+df$SRewP_DN_FCz)/2
+
+```
+
+#Prep for ANCOVA
+```{r}
+#Generate a df of only the relevant variables
+df_wide <- df %>%
+  dplyr::select(DRewP_WN_FCz, DRewP_LN_FCz, SRewP_LN_FCz, SRewP_DN_FCz, zPsyInt, zPsyLif)
+df_wide$ID <- 1:73
+
+#Generate a "long" df that has one variable "value" that references the EEG responsivity, and groups them according to ID, monetary = , and positive valence = 1. This is how you run a repeated measures analysis in R
+df_long <- df_wide %>%
+  pivot_longer(
+    cols = c(DRewP_WN_FCz, DRewP_LN_FCz, SRewP_LN_FCz, SRewP_DN_FCz),
+    names_to = "variable",
+    values_to = "value"
+  ) %>%
+  mutate(
+    monetary = case_when(
+      variable == "DRewP_WN_FCz" ~ 1,
+      variable == "DRewP_LN_FCz" ~ 1,
+      variable == "SRewP_LN_FCz" ~ 0,
+      variable == "SRewP_DN_FCz" ~ 0
+    ),
+    valence = case_when(
+      variable == "DRewP_WN_FCz" ~ 1,
+      variable == "DRewP_LN_FCz" ~ 0,
+      variable == "SRewP_LN_FCz" ~ 1,
+      variable == "SRewP_DN_FCz" ~ 0
+    )
+  ) 
+
+
+#Checking ANCOVA assumptions
+##Harriet - don't worry bout this section. I mostly did it for my own curiosity
+#Normality of distribution in the different groups
+df_long %>%
+  group_by(monetary,valence) %>%
+  shapiro_test(value)
+##The two positive valence conditions are normal and the two negative valence conditions are not
+
+
+#Linearity assumption
+ggscatter(
+  df_long, x = "zPsyInt", y = "value",
+  facet.by  = c("monetary", "valence"), 
+  short.panel.labs = FALSE
+  )+
+  stat_smooth(method = "loess", span = 0.9)
+
+ggscatter(
+  df_long, x = "zPsyLif", y = "value",
+  facet.by  = c("monetary", "valence"), 
+  short.panel.labs = FALSE
+  )+
+  stat_smooth(method = "loess", span = 0.9)
+#Generally linear associations, though some are somewhat curvilinear
+```
+
+#ANCOVA
+```{r}
+#Run repeated measures ANCOVA that includes the interaction
+df_long %>%
+  anova_test(
+    value ~ monetary*valence*zPsyInt + monetary*valence*zPsyLif
+  )
+
+#Lifestyle is associated with overall reactivity, there is a monetary*valence interaction, a lifestyle*valence interaction, and a interpersonal*valence interaction. There is not a 3-way interaction like we would have expected for monetary*valence*interpersonal.
+```
+
+#Follow-up analyses
+```{r}
+#Correlations
+apa.cor.table(df[,c("SRPS.Interpersonal_avg", "SRPS.Lifestyle_avg", "RewAll", "DRewP_WN_FCz", "SRewP_LN_FCz", "LosAll", "DRewP_LN_FCz", "SRewP_DN_FCz", "MonAll", "SocAll")], file = "EEG Psychopathy correlations_Brady Edits.doc")
+
+BradData <- df[, c("SRPS.Interpersonal_avg", "SRPS.Lifestyle_avg", "RewAll", "DRewP_WN_FCz", "SRewP_LN_FCz", "LosAll", "DRewP_LN_FCz", "SRewP_DN_FCz", "MonAll", "SocAll")]
+
+cor(BradData, use = "complete.obs")
+Soccor <- cor(as.matrix(BradData), use = "complete.obs")
+rcorr(as.matrix(BradData), type = "pearson")
+
+#Regressions with average RewPs
+##Positive Valence
+modMon_WN <- lm(RewAll ~ SRPS.Interpersonal_avg + SRPS.Lifestyle_avg,data = df)
+summary(modMon_WN)
+lm.beta(modMon_WN)
+confint(modMon_WN) #Not standardized
+#Standardized CIs
+confint(modMon_WN)[2,]*(sd(df$SRPS.Interpersonal_avg)/sd(df$DRewP_WN_FCz))
+confint(modMon_WN)[3,]*((sd(df$SRPS.Lifestyle_avg)/sd(df$DRewP_WN_FCz)))
+
+##Negative Valence
+modMon_LN <- lm(LosAll ~ SRPS.Interpersonal_avg + SRPS.Lifestyle_avg,data = df)
+summary(modMon_LN)
+lm.beta(modMon_LN)
+confint(modMon_LN) #Not standardized
+#Standardized CIs
+confint(modMon_LN)[2,]*(sd(df$SRPS.Interpersonal_avg)/sd(df$DRewP_LN_FCz))
+confint(modMon_LN)[3,]*((sd(df$SRPS.Lifestyle_avg)/sd(df$DRewP_LN_FCz)))
+```
+
+#Regressions valence x domain
+```{r}
+#Monetary
+##Win-neutral
+modMon_WN <- lm(DRewP_WN_FCz ~ SRPS.Interpersonal_avg + SRPS.Lifestyle_avg,data = df)
+summary(modMon_WN)
+lm.beta(modMon_WN)
+confint(modMon_WN) #Not standardized
+###Standardized CIs
+confint(modMon_WN)[2,]*(sd(df$SRPS.Interpersonal_avg)/sd(df$DRewP_WN_FCz))
+confint(modMon_WN)[3,]*((sd(df$SRPS.Lifestyle_avg)/sd(df$DRewP_WN_FCz)))
+
+##Loss-neutral
+modMon_LN <- lm(DRewP_LN_FCz ~ SRPS.Interpersonal_avg + SRPS.Lifestyle_avg,data = df)
+summary(modMon_LN)
+lm.beta(modMon_LN)
+confint(modMon_LN) #Not standardized
+###Standardized CIs
+confint(modMon_LN)[2,]*(sd(df$SRPS.Interpersonal_avg)/sd(df$DRewP_LN_FCz))
+confint(modMon_LN)[3,]*((sd(df$SRPS.Lifestyle_avg)/sd(df$DRewP_LN_FCz)))
+
+
+#Social
+##Like-neutral
+modSoc_LN <- lm(SRewP_LN_FCz ~ SRPS.Interpersonal_avg + SRPS.Lifestyle_avg,data = df)
+summary(modSoc_LN)
+lm.beta(modSoc_LN)
+confint(modSoc_LN)#Not standardized
+###Standardized CIs
+confint(modSoc_LN)[2,]*(sd(df$SRPS.Interpersonal_avg)/sd(df$SRewP_LN_FCz))
+confint(modSoc_LN)[3,]*((sd(df$SRPS.Lifestyle_avg)/sd(df$SRewP_LN_FCz)))
+
+##Dislike-neutral
+modSoc_DN <- lm(SRewP_DN_FCz ~ SRPS.Interpersonal_avg + SRPS.Lifestyle_avg,data = df)
+summary(modSoc_DN)
+lm.beta(modSoc_DN)
+confint(modSoc_DN)#Not standardized
+###Standardized CIs
+confint(modSoc_DN)[2,]*(sd(df$SRPS.Interpersonal_avg)/sd(df$SRewP_DN_FCz))
+confint(modSoc_DN)[3,]*((sd(df$SRPS.Lifestyle_avg)/sd(df$SRewP_DN_FCz)))
+```
